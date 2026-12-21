@@ -1,0 +1,56 @@
+# 一键编排：pgvector 数据库 + 后端 + 前端。
+# 用法：docker compose up --build   （首次会自动拉取/构建镜像并启动）
+services:
+  # ---- 数据库：Postgres + pgvector ----
+  db:
+    image: pgvector/pgvector:pg16      # 官方 pgvector 镜像，已内置 vector 扩展
+    container_name: assistant-db
+    environment:
+      POSTGRES_USER: assistant
+      POSTGRES_PASSWORD: assistant
+      POSTGRES_DB: assistant
+    ports:
+      - "5432:5432"                    # 暴露给宿主机，便于本地 psql 调试
+    volumes:
+      - pgdata:/var/lib/postgresql/data  # 数据持久化（容器重建不丢数据）
+    healthcheck:
+      # 就绪探针：pg_isready 返回 0 才算健康，供 backend 的 depends_on 等待
+      test: ["CMD-SHELL", "pg_isready -U assistant -d assistant"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # ---- 后端：FastAPI + LangGraph + pgvector ----
+  backend:
+    build: ./backend                  # 用 backend/Dockerfile 构建
+    container_name: assistant-backend
+    environment:
+      DATABASE_URL: postgresql://assistant:assistant@db:5432/assistant  # 容器内用服务名 db
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      LLM_MOCK: ${LLM_MOCK:-false}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy    # 等数据库健康后再启动后端（否则建表/灌种会失败）
+
+  # ---- 前端：Next.js 对话产品 ----
+  frontend:
+    build: ./frontend                 # 用 frontend/Dockerfile 多阶段构建
+    container_name: assistant-frontend
+    environment:
+      # 浏览器访问后端的地址（宿主机视角）；已在 Dockerfile 构建期注入
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:                             # 数据库数据卷
