@@ -33,7 +33,7 @@ _vector_store = VectorStore(get_embedder())
 _graph = build_graph(_vector_store)
 _tracer = Tracer()
 
-token_usage = None  # 全局变量：记录最后一次对话的 token 用量（供 /usage 查询）
+global token_usage  # 全局变量：记录最后一次对话的 token 用量（供 /usage 查询）
 
 class ChatRequest(BaseModel):
     """POST /chat 的请求体。pydantic 自动做参数校验。"""
@@ -57,13 +57,13 @@ async def chat(req: ChatRequest):
         start = time.perf_counter()                # 计时起点（perf_counter 单调、精度高）
         ttfb_ms: int | None = None                 # 首 token 延迟，收到第一个 token 时赋值
         retrieved_ids: list[int] = []              # 命中的分块 id（供追踪）
-        answer_parts: list[str] = []               # token 累积，最终拼成完整 answer
+        answer_parts: list[str] = []   
+        token_usage = None              # token 累积，最终拼成完整 answer
 
         try:
             # 遍历图运行事件（v2 是当前事件协议版本）。
             async for event in _graph.astream_events({"question": req.question}, version="v2"):
                 kind = event["event"]
-
                 # 检索节点结束：把命中分块作为 context 事件下发（含前 80 字摘要）。
                 if kind == "on_chain_end" and event.get("name") == "retrieve":
                     docs = event["data"]["output"].get("retrieved_docs", [])
@@ -103,6 +103,10 @@ async def chat(req: ChatRequest):
             if ttfb_ms is None:  # 极端情况：无 token 输出（如模型返回空）
                 ttfb_ms = total_ms
             answer = "".join(answer_parts)
+            input_tokens = token_usage.get("input_tokens") if token_usage else None
+            output_tokens = token_usage.get("output_tokens") if token_usage else None       
+            total_tokens = token_usage.get("total_tokens") if token_usage else None
+
 
             await _tracer.finish(
                 run_id=run_id,
@@ -120,6 +124,9 @@ async def chat(req: ChatRequest):
                     "ttfb_ms": ttfb_ms,
                     "total_ms": total_ms,
                     "retrieved_count": len(retrieved_ids),
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": total_tokens,
                 },
             )
         except Exception as exc:  # noqa: BLE001 —— 流内错误也走 SSE，前端可展示
