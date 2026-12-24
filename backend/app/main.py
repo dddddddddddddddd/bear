@@ -17,6 +17,7 @@ from app.api import chat, fast_api, health, runs
 from app.config import get_settings
 from app.db import close_db, init_db
 from app.seed import seed_if_empty
+from app.pg_db import config,db_connnect
 from app import request_pydantic
 
 
@@ -56,3 +57,4 @@ app.include_router(chat.router)     # POST /chat     SSE 流式对话
 app.include_router(runs.router)     # GET /runs      运行追踪查询
 app.include_router(fast_api.router)  # GET /hello     示例接口
 app.include_router(request_pydantic.router)  # GET /hello     示例接口
+app.include_router(db_connnect.router)      # GET /pg_db_connect 示例接口 
